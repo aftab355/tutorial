@@ -190,7 +190,13 @@ async function poll(first){clearTimeout(timer);if(document.hidden&&!first)return
   setLive('ok','Live · updated '+when(UPD))}
  catch(e){if(/no_access/.test(e.message)){setLive('off','No access');state('This link doesn’t work any more','Ask the writer to send you a new one.');return}
   if(/invalid input syntax|not.?found|No API key|Invalid API key/i.test(e.message)&&!DOC){setLive('off','Bad link');state('This link looks incomplete','Copy the whole link again, including everything after the #.');return}
-  fails++;setLive(fails>2?'off':'wait',DOC?'Offline · showing the version from '+when(UPD):'Can’t reach the server, retrying…');if(!DOC&&fails>3)state('Can’t load the script right now','Check your connection. This page keeps trying.')}
+  const host=(()=>{try{return new URL(cfg.u).host}catch(_){return cfg.u}})();
+  const why=/Could not find the function|PGRST202|schema cache/i.test(e.message)?'setup':(e.status===540||/paused|inactive/i.test(e.message))?'paused':e.status>=500?'down':e.status?'other':'net';
+  if(!DOC&&why==='setup'){setLive('off','Server not set up');state('The script server isn’t set up yet','The writer needs to run supabase-setup.sql in the Supabase SQL Editor, then publish again.')}
+  else if(!DOC&&why==='paused'){setLive('off','Server paused');state('The script server is paused','Supabase pauses free projects after about a week without use. The writer can press Restore project in the Supabase dashboard.')}
+  else{fails++;const msg=why==='net'?'Can’t reach '+host:why==='down'?'Server error ('+e.status+')':'Server said: '+e.message.slice(0,80);
+   setLive(fails>2?'off':'wait',DOC?'Offline · showing the version from '+when(UPD):msg+' · retrying…');
+   if(!DOC&&fails>3)state('Can’t load the script right now',why==='net'?'Can’t connect to '+host+'. Check your internet. If it’s fine, the writer’s Supabase project may be paused (Supabase dashboard → Restore project) or the link has the wrong project address.':msg)}}
  timer=setTimeout(poll,fails?Math.min(60000,10000*fails):10000)}
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)poll()});addEventListener('online',()=>poll());
 if(!cfg){setLive('off','No link');state('Open the link you were sent','This page shows a script that has been shared with you. Use the full link from the writer.')}
