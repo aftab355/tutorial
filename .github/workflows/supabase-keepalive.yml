@@ -1,0 +1,59 @@
+# Keeps the free Supabase project ("Studio Acorn") from pausing after a week without use.
+# Every 3 days it asks the database a harmless question (a viewer check with a fake key),
+# which counts as activity. If the project is paused or broken, this run fails and GitHub emails you.
+name: Supabase keep-alive
+
+on:
+  schedule:
+    - cron: '17 9 */3 * *'   # 09:17 UTC on every 3rd day of the month
+  workflow_dispatch:          # "Run workflow" button for a manual check
+
+permissions:
+  actions: write              # lets the last step keep this schedule from being switched off
+  contents: read
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Ping the database
+        env:
+          URL: https://uhfimzadmwrauzxqdyfc.supabase.co
+          KEY: ${{ secrets.SUPABASE_KEY }}
+        run: |
+          if [ -z "$KEY" ]; then
+            echo "::error::Missing secret SUPABASE_KEY. Add your Supabase publishable (or anon) key under Settings → Secrets and variables → Actions."
+            exit 1
+          fi
+          H=(-H "apikey: $KEY" -H "Content-Type: application/json")
+          case "$KEY" in sb_*) ;; *) H+=(-H "Authorization: Bearer $KEY");; esac
+          for try in 1 2 3; do
+            : > body.txt
+            code=$(curl -sS -m 30 -o body.txt -w '%{http_code}' -X POST "$URL/rest/v1/rpc/acorn_view" "${H[@]}" \
+              -d '{"p_doc":"00000000-0000-0000-0000-000000000000","p_key":"keep-alive"}') || code=000
+            body=$(head -c 300 body.txt 2>/dev/null)
+            echo "Attempt $try: HTTP $code $body"
+            if grep -q 'no_access' body.txt 2>/dev/null || [ "${code:0:1}" = 2 ]; then
+              echo "✅ Database answered. The project is awake."; exit 0
+            fi
+            if grep -qiE 'PGRST202|Could not find the function' body.txt 2>/dev/null; then
+              echo "::error::The project is up but the Acorn tables are missing. Run supabase-setup.sql in the Supabase SQL Editor."; exit 1
+            fi
+            if [ "$code" = 401 ] || grep -qi 'Invalid API key' body.txt 2>/dev/null; then
+              echo "::error::Supabase rejected the key. Check the SUPABASE_KEY secret (use the publishable or anon key, never the secret one)."; exit 1
+            fi
+            if [ "$code" = 540 ] || grep -qi 'paused' body.txt 2>/dev/null; then
+              echo "::error::The Supabase project is paused. Open supabase.com → Studio Acorn → Resume project."; exit 1
+            fi
+            sleep 20
+          done
+          echo "::error::Couldn't reach Supabase (HTTP $code). If the project is paused, resume it in the Supabase dashboard."
+          exit 1
+
+      - name: Keep this schedule switched on
+        if: always()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/supabase-keepalive.yml/enable"
